@@ -66,6 +66,7 @@ function asDb(snapshot: unknown): HabitDb | null {
       wellness: (raw.wellness as HabitDb["wellness"]) ?? {},
       journal: (raw.journal as HabitDb["journal"]) ?? {},
       freezesUsed: (raw.freezesUsed as HabitDb["freezesUsed"]) ?? {},
+      failures: (raw.failures as HabitDb["failures"]) ?? {},
       profile: (raw.profile as HabitDb["profile"]) ?? getLocalDb().profile,
     };
   } catch {

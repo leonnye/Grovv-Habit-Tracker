@@ -15,6 +15,7 @@ import { requestNotificationPermission } from "@/lib/reminders";
 import { displayNameOf, signOut, useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { usePwaInstall } from "@/lib/pwa";
+import { clearVoiceBlobs } from "@/lib/voice";
 
 export const Route = createFileRoute("/settings")({ component: SettingsPage });
 
@@ -77,6 +78,7 @@ function SettingsPage() {
 
   const onReset = () => {
     resetDb();
+    void clearVoiceBlobs();
     setConfirmResetOpen(false);
     setImportMessage("All local data has been erased.");
     setImportError(null);

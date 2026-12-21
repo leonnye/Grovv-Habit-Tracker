@@ -36,6 +36,7 @@ const baseDb: HabitDb = {
   wellness: {},
   journal: {},
   freezesUsed: { h1: [], h2: [] },
+  failures: { h1: [], h2: [] },
   profile: defaultProfile(),
 };
 
@@ -98,5 +99,33 @@ describe("db migration", () => {
     expect(migrated.checkins.h1).toEqual(["2026-05-01"]);
     expect(migrated.wellness["2026-05-01"].mood).toBeUndefined();
     expect(migrated.wellness["2026-05-01"].sleepHours).toBe(8);
+  });
+
+  it("keeps a voice-only journal entry and drops a day marked both done and missed", () => {
+    const migrated = migrateDb({
+      habits: [
+        {
+          id: "h1",
+          name: "Run",
+          icon: "🏃",
+          color: "green",
+          createdAt: "2026-05-01T00:00:00.000Z",
+          strict: true,
+        },
+      ],
+      checkins: { h1: ["2026-05-01"] },
+      failures: { h1: ["2026-05-01", "2026-05-02"] },
+      journal: {
+        "2026-05-01": {
+          date: "2026-05-01",
+          text: "",
+          tags: [],
+          voices: [{ id: "v1", durationMs: 1200, createdAt: "2026-05-01T08:00:00.000Z" }],
+        },
+      },
+    });
+    expect(migrated.habits[0].strict).toBe(true);
+    expect(migrated.failures.h1).toEqual(["2026-05-02"]);
+    expect(migrated.journal["2026-05-01"].voices).toHaveLength(1);
   });
 });

@@ -13,6 +13,13 @@ export type Habit = {
   frequency: HabitFrequency;
   stackAfterId?: string; // habit-stacking: "after I {stackAfterId}, I {this}"
   defaultTimerMin?: number; // habit-specific timer preset in minutes
+  strict?: boolean; // must be marked done or missed every due day
+};
+
+export type VoiceNote = {
+  id: string;
+  durationMs: number;
+  createdAt: string; // ISO
 };
 
 export type WellnessLog = {
@@ -28,6 +35,7 @@ export type JournalEntry = {
   text: string;
   tags: string[];
   updatedAt: string; // ISO
+  voices: VoiceNote[]; // audio blobs live in IndexedDB, keyed by id
 };
 
 export type CheckinMeta = {
@@ -59,14 +67,16 @@ export type HabitDb = {
   wellness: Record<string, WellnessLog>;
   journal: Record<string, JournalEntry>; // date -> entry
   freezesUsed: Record<string, string[]>; // habitId -> dates marked frozen
+  failures: Record<string, string[]>; // habitId -> dates marked missed (strict habits)
   profile: UserProfile;
 };
 
-type PersistedDbV6 = HabitDb & { version: 6 };
+type PersistedDbV7 = HabitDb & { version: 7 };
 
-const KEY = "grovv.db.v6";
+const KEY = "grovv.db.v7";
 const SYNC_META_KEY = "grovv.sync.meta";
 const LEGACY_KEYS = [
+  "grovv.db.v6",
   "grovv.db.v5",
   "grovv.db.v4",
   "habitflow.db.v3",
@@ -121,6 +131,7 @@ export function defaultDb(): HabitDb {
     wellness: {},
     journal: {},
     freezesUsed: {},
+    failures: {},
     profile: defaultProfile(),
   };
 }
@@ -200,7 +211,30 @@ function sanitizeHabit(h: Record<string, unknown>): Habit {
     frequency: sanitizeFrequency(h.frequency),
     stackAfterId,
     defaultTimerMin,
+    strict: Boolean(h.strict) || undefined,
   };
+}
+
+function sanitizeVoices(input: unknown): VoiceNote[] {
+  if (!Array.isArray(input)) return [];
+  const out: VoiceNote[] = [];
+  for (const item of input) {
+    if (!isRecord(item) || typeof item.id !== "string" || !item.id) continue;
+    const durationMs =
+      typeof item.durationMs === "number" && isFinite(item.durationMs)
+        ? Math.max(0, Math.min(10 * 60 * 1000, Math.round(item.durationMs)))
+        : 0;
+    out.push({
+      id: item.id.slice(0, 80),
+      durationMs,
+      createdAt:
+        typeof item.createdAt === "string" && item.createdAt
+          ? item.createdAt
+          : new Date().toISOString(),
+    });
+    if (out.length >= 20) break;
+  }
+  return out;
 }
 
 function sanitizeCheckinMeta(input: unknown): CheckinMeta {
@@ -218,7 +252,8 @@ function sanitizeJournal(input: unknown): JournalEntry | null {
   if (!isRecord(input)) return null;
   if (!isDateKey(input.date)) return null;
   const text = typeof input.text === "string" ? input.text.slice(0, 5000) : "";
-  if (!text.trim()) return null;
+  const voices = sanitizeVoices(input.voices);
+  if (!text.trim() && voices.length === 0) return null;
   const tags = Array.isArray(input.tags)
     ? input.tags.filter((t): t is string => typeof t === "string").slice(0, 8)
     : [];
@@ -226,7 +261,7 @@ function sanitizeJournal(input: unknown): JournalEntry | null {
     typeof input.updatedAt === "string" && input.updatedAt
       ? input.updatedAt
       : new Date().toISOString();
-  return { date: input.date, text, tags, updatedAt };
+  return { date: input.date, text, tags, updatedAt, voices };
 }
 
 function sanitizeDb(input: unknown): HabitDb {
@@ -297,9 +332,19 @@ function sanitizeDb(input: unknown): HabitDb {
     freezesUsed[habit.id] = Array.from(new Set(list)).sort();
   }
 
+  const failuresRaw = isRecord(input.failures) ? input.failures : {};
+  const failures: Record<string, string[]> = {};
+  for (const habit of habits) {
+    const listRaw = failuresRaw[habit.id];
+    const list = Array.isArray(listRaw) ? listRaw.filter(isDateKey) : [];
+    // A day cannot be both done and missed.
+    const done = new Set(checkins[habit.id] ?? []);
+    failures[habit.id] = Array.from(new Set(list.filter((d) => !done.has(d)))).sort();
+  }
+
   const profile = sanitizeProfile(input.profile);
 
-  return { habits, checkins, checkinMeta, wellness, journal, freezesUsed, profile };
+  return { habits, checkins, checkinMeta, wellness, journal, freezesUsed, failures, profile };
 }
 
 export function migrateDb(input: unknown): HabitDb {
@@ -330,12 +375,12 @@ function loadPersistedRaw(): unknown {
   return null;
 }
 
-function asPersistedV6(db: HabitDb): PersistedDbV6 {
-  return { version: 6, ...db };
+function asPersistedV7(db: HabitDb): PersistedDbV7 {
+  return { version: 7, ...db };
 }
 
 export function exportDbSnapshot(db: HabitDb): string {
-  return JSON.stringify(asPersistedV6(db), null, 2);
+  return JSON.stringify(asPersistedV7(db), null, 2);
 }
 
 export function parseImportSnapshot(snapshotJson: string): HabitDb {
@@ -455,7 +500,10 @@ export function useDb(): HabitDb {
 export function addHabit(
   h: Pick<Habit, "name" | "icon" | "color"> &
     Partial<
-      Pick<Habit, "reminderTime" | "identity" | "frequency" | "stackAfterId" | "defaultTimerMin">
+      Pick<
+        Habit,
+        "reminderTime" | "identity" | "frequency" | "stackAfterId" | "defaultTimerMin" | "strict"
+      >
     >,
 ): Habit {
   const db = loadMemory();
@@ -470,6 +518,7 @@ export function addHabit(
     frequency: h.frequency ?? "daily",
     stackAfterId: h.stackAfterId,
     defaultTimerMin: h.defaultTimerMin,
+    strict: h.strict || undefined,
   };
   commit({
     ...db,
@@ -477,6 +526,7 @@ export function addHabit(
     checkins: { ...db.checkins, [habit.id]: [] },
     checkinMeta: { ...db.checkinMeta, [habit.id]: {} },
     freezesUsed: { ...db.freezesUsed, [habit.id]: [] },
+    failures: { ...db.failures, [habit.id]: [] },
   });
   return habit;
 }
@@ -502,7 +552,9 @@ export function deleteHabit(id: string) {
   delete checkinMeta[id];
   const freezesUsed = { ...db.freezesUsed };
   delete freezesUsed[id];
-  commit({ ...db, habits, checkins, checkinMeta, freezesUsed });
+  const failures = { ...db.failures };
+  delete failures[id];
+  commit({ ...db, habits, checkins, checkinMeta, freezesUsed, failures });
 }
 
 export function toggleCheckin(habitId: string, date = new Date()) {
@@ -520,9 +572,61 @@ export function toggleCheckin(habitId: string, date = new Date()) {
       loggedAt: new Date().toISOString(),
     };
   }
+  const failures = { ...db.failures };
+  if (!has) {
+    failures[habitId] = (failures[habitId] ?? []).filter((d) => d !== key);
+  }
   commit({
     ...db,
     checkins: { ...db.checkins, [habitId]: nextList },
+    checkinMeta: { ...db.checkinMeta, [habitId]: habitMeta },
+    failures,
+  });
+}
+
+/** Mark a strict habit done (green) or missed (red) for a given day. */
+export function markStrictDay(habitId: string, date: Date, result: "done" | "missed") {
+  const db = loadMemory();
+  const key = ymd(date);
+  const checkins = { ...db.checkins };
+  const failures = { ...db.failures };
+  const habitMeta = { ...(db.checkinMeta[habitId] ?? {}) };
+  const doneList = (checkins[habitId] ?? []).filter((d) => d !== key);
+  const missList = (failures[habitId] ?? []).filter((d) => d !== key);
+
+  if (result === "done") {
+    doneList.push(key);
+    habitMeta[key] = { ...(habitMeta[key] ?? {}), loggedAt: new Date().toISOString() };
+  } else {
+    missList.push(key);
+    delete habitMeta[key];
+  }
+
+  checkins[habitId] = Array.from(new Set(doneList)).sort();
+  failures[habitId] = Array.from(new Set(missList)).sort();
+  commit({
+    ...db,
+    checkins,
+    failures,
+    checkinMeta: { ...db.checkinMeta, [habitId]: habitMeta },
+  });
+}
+
+export function clearStrictDay(habitId: string, date: Date) {
+  const db = loadMemory();
+  const key = ymd(date);
+  const habitMeta = { ...(db.checkinMeta[habitId] ?? {}) };
+  delete habitMeta[key];
+  commit({
+    ...db,
+    checkins: {
+      ...db.checkins,
+      [habitId]: (db.checkins[habitId] ?? []).filter((d) => d !== key),
+    },
+    failures: {
+      ...db.failures,
+      [habitId]: (db.failures[habitId] ?? []).filter((d) => d !== key),
+    },
     checkinMeta: { ...db.checkinMeta, [habitId]: habitMeta },
   });
 }
@@ -559,8 +663,10 @@ export function setJournalEntry(date: Date, text: string, tags: string[] = []) {
   const db = loadMemory();
   const key = ymd(date);
   const cleaned = text.trim();
+  const existing = db.journal[key];
+  const voices = existing?.voices ?? [];
   const journal = { ...db.journal };
-  if (!cleaned) {
+  if (!cleaned && voices.length === 0) {
     delete journal[key];
   } else {
     journal[key] = {
@@ -568,7 +674,45 @@ export function setJournalEntry(date: Date, text: string, tags: string[] = []) {
       text: cleaned.slice(0, 5000),
       tags: tags.filter((t) => t.trim()).slice(0, 8),
       updatedAt: new Date().toISOString(),
+      voices,
     };
+  }
+  commit({ ...db, journal });
+}
+
+export function addJournalVoice(date: Date, voice: VoiceNote) {
+  const db = loadMemory();
+  const key = ymd(date);
+  const existing = db.journal[key] ?? {
+    date: key,
+    text: "",
+    tags: [],
+    updatedAt: new Date().toISOString(),
+    voices: [],
+  };
+  if (existing.voices.some((v) => v.id === voice.id)) return;
+  const journal = {
+    ...db.journal,
+    [key]: {
+      ...existing,
+      voices: [...existing.voices, voice].slice(0, 20),
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  commit({ ...db, journal });
+}
+
+export function removeJournalVoice(date: Date, voiceId: string) {
+  const db = loadMemory();
+  const key = ymd(date);
+  const existing = db.journal[key];
+  if (!existing) return;
+  const voices = existing.voices.filter((v) => v.id !== voiceId);
+  const journal = { ...db.journal };
+  if (!existing.text.trim() && voices.length === 0) {
+    delete journal[key];
+  } else {
+    journal[key] = { ...existing, voices, updatedAt: new Date().toISOString() };
   }
   commit({ ...db, journal });
 }
@@ -580,6 +724,10 @@ export function deleteJournalEntry(date: Date) {
   const journal = { ...db.journal };
   delete journal[key];
   commit({ ...db, journal });
+}
+
+export function journalVoiceIds(db: HabitDb): string[] {
+  return Object.values(db.journal).flatMap((entry) => entry.voices.map((v) => v.id));
 }
 
 export function updateProfile(patch: Partial<UserProfile>) {
@@ -705,6 +853,41 @@ export function isCheckedToday(db: HabitDb, habitId: string, date = new Date()) 
   return db.checkins[habitId]?.includes(ymd(date)) ?? false;
 }
 
+export function isFailedOn(db: HabitDb, habitId: string, date = new Date()) {
+  return db.failures[habitId]?.includes(ymd(date)) ?? false;
+}
+
+export type StrictDayStatus = "done" | "missed" | "open" | "off";
+
+export function strictDayStatus(db: HabitDb, habit: Habit, date: Date): StrictDayStatus {
+  if (!isHabitDueToday(habit, date)) return "off";
+  const key = ymd(date);
+  if (db.checkins[habit.id]?.includes(key)) return "done";
+  if (db.failures[habit.id]?.includes(key)) return "missed";
+  if (isDateProtected(db, habit.id, key)) return "off";
+  return "open";
+}
+
+const STRICT_LOOKBACK_DAYS = 60;
+
+/** Due strict days before today that were never marked done or missed. */
+export function pendingStrictReviews(db: HabitDb, today = new Date()) {
+  const out: { habit: Habit; date: string }[] = [];
+  const start = addDays(today, -STRICT_LOOKBACK_DAYS);
+  for (const habit of db.habits) {
+    if (!habit.strict) continue;
+    const created = new Date(habit.createdAt);
+    const createdKey = isNaN(created.getTime()) ? ymd(start) : ymd(created);
+    for (let i = STRICT_LOOKBACK_DAYS; i >= 1; i--) {
+      const d = addDays(today, -i);
+      const key = ymd(d);
+      if (key < createdKey) continue;
+      if (strictDayStatus(db, habit, d) === "open") out.push({ habit, date: key });
+    }
+  }
+  return out;
+}
+
 function isDateProtected(db: HabitDb, habitId: string, dateKey: string): boolean {
   if (db.profile.vacationActive) return true;
   return db.freezesUsed[habitId]?.includes(dateKey) ?? false;
@@ -716,6 +899,9 @@ export function streakFor(db: HabitDb, habitId: string, today = new Date()): num
   let streak = 0;
   let cursor = new Date(today);
 
+  // A missed strict day ends the streak immediately.
+  if (habit?.strict && isFailedOn(db, habitId, today)) return 0;
+
   // Skip today if not yet checked
   if (!set.has(ymd(cursor))) cursor = addDays(cursor, -1);
 
@@ -726,6 +912,7 @@ export function streakFor(db: HabitDb, habitId: string, today = new Date()): num
       cursor = addDays(cursor, -1);
       continue;
     }
+    if (habit?.strict && db.failures[habitId]?.includes(key)) break;
     if (habit && !isHabitDueToday(habit, cursor)) {
       cursor = addDays(cursor, -1);
       continue;

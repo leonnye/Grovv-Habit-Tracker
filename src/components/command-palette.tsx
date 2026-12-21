@@ -4,6 +4,7 @@ import {
   habitColor,
   isCheckedToday,
   logWellness,
+  markStrictDay,
   toggleCheckin,
   useDb,
   type Habit,
@@ -60,12 +61,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       const done = isCheckedToday(db, h.id);
       return {
         id: `habit-${h.id}`,
-        label: `${done ? "Uncheck" : "Check off"} ${h.name}`,
+        label: h.strict
+          ? `${done ? "Marked done" : "Mark done"} ${h.name}`
+          : `${done ? "Uncheck" : "Check off"} ${h.name}`,
         icon: h.icon,
         group: "Habits",
         keywords: [h.name, h.identity ?? ""],
         run: () => {
-          toggleCheckin(h.id);
+          if (h.strict) {
+            if (!done) markStrictDay(h.id, new Date(), "done");
+          } else {
+            toggleCheckin(h.id);
+          }
           onClose();
         },
       };

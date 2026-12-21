@@ -1,7 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AppShell, PageHeader } from "@/components/app-shell";
-import { habitColor, isCheckedToday, toggleCheckin, useDb, useMounted } from "@/lib/habits";
+import {
+  habitColor,
+  isCheckedToday,
+  markStrictDay,
+  toggleCheckin,
+  useDb,
+  useMounted,
+} from "@/lib/habits";
 import { playCheckinFx } from "@/lib/fx";
 
 export const Route = createFileRoute("/timer")({ component: TimerPage });
@@ -62,7 +69,9 @@ function TimerPage() {
           if (linkedHabitId) {
             const alreadyDone = isCheckedToday(db, linkedHabitId);
             if (!alreadyDone) {
-              toggleCheckin(linkedHabitId);
+              const linked = db.habits.find((h) => h.id === linkedHabitId);
+              if (linked?.strict) markStrictDay(linkedHabitId, new Date(), "done");
+              else toggleCheckin(linkedHabitId);
               if (typeof window !== "undefined") {
                 playCheckinFx(window.innerWidth / 2, window.innerHeight / 2, {
                   size: 800,

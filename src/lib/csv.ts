@@ -30,6 +30,7 @@ export function dbToCsv(db: HabitDb): string {
       "identity",
       "stackAfterId",
       "defaultTimerMin",
+      "strict",
       "createdAt",
     ]),
   );
@@ -45,6 +46,7 @@ export function dbToCsv(db: HabitDb): string {
         h.identity ?? "",
         h.stackAfterId ?? "",
         h.defaultTimerMin ?? "",
+        h.strict ? "yes" : "",
         h.createdAt,
       ]),
     );
@@ -68,10 +70,17 @@ export function dbToCsv(db: HabitDb): string {
   }
 
   lines.push("");
+  lines.push("## Missed days");
+  lines.push(row(["habitId", "date"]));
+  for (const [habitId, dates] of Object.entries(db.failures)) {
+    for (const date of dates) lines.push(row([habitId, date]));
+  }
+
+  lines.push("");
   lines.push("## Journal");
-  lines.push(row(["date", "tags", "text"]));
+  lines.push(row(["date", "tags", "text", "voiceNotes"]));
   for (const j of Object.values(db.journal)) {
-    lines.push(row([j.date, j.tags.join("|"), j.text]));
+    lines.push(row([j.date, j.tags.join("|"), j.text, j.voices.length]));
   }
 
   return lines.join("\n");

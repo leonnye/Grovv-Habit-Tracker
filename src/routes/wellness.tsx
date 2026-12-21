@@ -12,6 +12,8 @@ import {
   ymd,
   type JournalEntry,
 } from "@/lib/habits";
+import { deleteVoiceBlob } from "@/lib/voice";
+import { VoiceNoteRow, VoiceNotes } from "@/components/voice-notes";
 
 export const Route = createFileRoute("/wellness")({ component: WellnessPage });
 
@@ -309,6 +311,7 @@ function JournalTab() {
           rows={8}
           className="w-full bg-[var(--surface-2)] border border-border rounded-xl px-4 py-3 text-sm leading-relaxed focus:outline-none focus:border-primary/60 resize-y"
         />
+        <VoiceNotes date={today} voices={todaysEntry?.voices ?? []} />
         <div className="mt-3 grid sm:grid-cols-[1fr_auto] gap-2 items-center">
           <input
             value={tagsRaw}
@@ -365,14 +368,28 @@ function PastEntry({ entry }: { entry: JournalEntry }) {
         <div className="flex flex-col min-w-0">
           <span className="text-sm font-medium">{date}</span>
           {!open && (
-            <span className="text-xs text-muted-foreground line-clamp-1">{entry.text}</span>
+            <span className="text-xs text-muted-foreground line-clamp-1">
+              {entry.text ||
+                (entry.voices.length
+                  ? `${entry.voices.length} voice note${entry.voices.length === 1 ? "" : "s"}`
+                  : "")}
+            </span>
           )}
         </div>
         <span className="text-xs text-muted-foreground">{open ? "−" : "+"}</span>
       </button>
       {open && (
         <div className="mt-3 grovv-slide-down">
-          <p className="text-sm whitespace-pre-wrap leading-relaxed">{entry.text}</p>
+          {entry.text && (
+            <p className="text-sm whitespace-pre-wrap leading-relaxed">{entry.text}</p>
+          )}
+          {entry.voices.length > 0 && (
+            <ul className="mt-3 space-y-2">
+              {entry.voices.map((voice) => (
+                <VoiceNoteRow key={voice.id} voice={voice} />
+              ))}
+            </ul>
+          )}
           {entry.tags.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {entry.tags.map((t) => (
@@ -388,7 +405,11 @@ function PastEntry({ entry }: { entry: JournalEntry }) {
           <div className="mt-3 flex justify-end">
             <button
               type="button"
-              onClick={() => deleteJournalEntry(new Date(entry.date))}
+              onClick={() => {
+                const ids = entry.voices.map((v) => v.id);
+                deleteJournalEntry(new Date(entry.date + "T12:00:00"));
+                void Promise.all(ids.map((id) => deleteVoiceBlob(id)));
+              }}
               className="text-[0.7rem] text-[color:var(--destructive)] hover:underline"
             >
               Delete entry

@@ -45,6 +45,7 @@ export function useReminderEngine(db: HabitDb) {
           : habit.reminderTime;
         if (!targetTime || targetTime !== current) continue;
         if (db.checkins[habit.id]?.includes(todayKey)) continue;
+        if (db.failures[habit.id]?.includes(todayKey)) continue;
 
         const dedupe = `${todayKey}:${habit.id}:${current}`;
         if (lastSentRef.current.has(dedupe)) continue;

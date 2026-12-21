@@ -19,6 +19,7 @@ import {
   type Habit,
 } from "@/lib/habits";
 import { playCheckinFx } from "@/lib/fx";
+import { StrictCatchUp, StrictHabitsSection } from "@/components/strict-habits";
 
 export const Route = createFileRoute("/")({ component: TodayPage });
 
@@ -139,6 +140,9 @@ function TodayPage() {
         />
       </div>
 
+      <StrictCatchUp db={db} />
+      <StrictHabitsSection db={db} today={today} />
+
       {isSunday && db.habits.length > 0 && (
         <section className="mb-6 rounded-2xl border border-primary/30 bg-gradient-to-br from-[color:var(--primary)]/8 to-[color:var(--info)]/8 p-5 sm:p-6 grovv-fade-up">
           <div className="flex items-start gap-4 flex-wrap">
@@ -167,80 +171,93 @@ function TodayPage() {
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-display text-lg font-semibold">Today's habits</h2>
             <span className="text-xs text-muted-foreground">
-              {db.habits.filter((h) => isCheckedToday(db, h.id)).length}/{db.habits.length} done
+              {db.habits.filter((h) => !h.strict && isCheckedToday(db, h.id)).length}/
+              {db.habits.filter((h) => !h.strict).length} done
             </span>
           </div>
 
-          {db.habits.length === 0 ? (
-            <EmptyHabits />
+          {db.habits.filter((h) => !h.strict).length === 0 ? (
+            db.habits.length === 0 ? (
+              <EmptyHabits />
+            ) : (
+              <p className="text-sm text-muted-foreground py-4">
+                Your strict habits are listed above. Regular habits show up here.
+              </p>
+            )
           ) : (
             <ul className="flex flex-col gap-2">
-              {db.habits.map((h) => {
-                const done = isCheckedToday(db, h.id);
-                const streak = streakFor(db, h.id);
-                const dueToday = isHabitDueToday(h, today);
-                const stackParent = h.stackAfterId ? habitMap.get(h.stackAfterId) : undefined;
-                return (
-                  <li key={h.id}>
-                    <button
-                      type="button"
-                      aria-pressed={done}
-                      onClick={(e) => onHabitClick(e, h)}
-                      className={
-                        "w-full flex items-center justify-between gap-4 rounded-xl border bg-[var(--surface-2)] px-4 py-3.5 text-left transition-all active:scale-[0.99] " +
-                        (done
-                          ? "border-[color:var(--success)]/40"
-                          : "border-border hover:border-[color:var(--primary)]/40") +
-                        (dueToday ? "" : " opacity-60")
-                      }
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="size-10 rounded-xl grid place-items-center text-base shrink-0"
-                          style={{
-                            background: `color-mix(in oklab, ${habitColor(h.color)} 15%, transparent)`,
-                          }}
-                        >
-                          {h.icon}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium truncate">{h.name}</div>
-                          <div className="text-[0.7rem] text-muted-foreground truncate">
-                            {streak > 0
-                              ? `🔥 ${streak} day${streak === 1 ? "" : "s"}`
-                              : "Start your streak"}
-                            {stackParent && (
-                              <>
-                                {" · "}after {stackParent.icon} {stackParent.name}
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <span
+              {db.habits
+                .filter((h) => !h.strict)
+                .map((h) => {
+                  const done = isCheckedToday(db, h.id);
+                  const streak = streakFor(db, h.id);
+                  const dueToday = isHabitDueToday(h, today);
+                  const stackParent = h.stackAfterId ? habitMap.get(h.stackAfterId) : undefined;
+                  return (
+                    <li key={h.id}>
+                      <button
+                        type="button"
+                        aria-pressed={done}
+                        onClick={(e) => onHabitClick(e, h)}
                         className={
-                          "size-7 rounded-full grid place-items-center transition-all shrink-0 " +
+                          "w-full flex items-center justify-between gap-4 rounded-xl border bg-[var(--surface-2)] px-4 py-3.5 text-left transition-all active:scale-[0.99] " +
                           (done
-                            ? "bg-[color:var(--success)] text-background"
-                            : "border border-border")
+                            ? "border-[color:var(--success)]/40"
+                            : "border-border hover:border-[color:var(--primary)]/40") +
+                          (dueToday ? "" : " opacity-60")
                         }
                       >
-                        {done && (
-                          <svg
-                            viewBox="0 0 24 24"
-                            className="size-4"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="3"
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="size-10 rounded-xl grid place-items-center text-base shrink-0"
+                            style={{
+                              background: `color-mix(in oklab, ${habitColor(h.color)} 15%, transparent)`,
+                            }}
                           >
-                            <path d="M5 12l5 5L20 7" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
+                            {h.icon}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium truncate">{h.name}</div>
+                            <div className="text-[0.7rem] text-muted-foreground truncate">
+                              {streak > 0
+                                ? `🔥 ${streak} day${streak === 1 ? "" : "s"}`
+                                : "Start your streak"}
+                              {stackParent && (
+                                <>
+                                  {" · "}after {stackParent.icon} {stackParent.name}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={
+                            "size-7 rounded-full grid place-items-center transition-all shrink-0 " +
+                            (done
+                              ? "bg-[color:var(--success)] text-background"
+                              : "border border-border")
+                          }
+                        >
+                          {done && (
+                            <svg
+                              viewBox="0 0 24 24"
+                              className="size-4"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="3"
+                            >
+                              <path
+                                d="M5 12l5 5L20 7"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
             </ul>
           )}
 

@@ -141,6 +141,7 @@ function HabitsPage() {
                     <Tag>{FREQ_LABEL[h.frequency]}</Tag>
                     {h.reminderTime ? <Tag>🔔 {h.reminderTime}</Tag> : <Tag muted>No reminder</Tag>}
                     {h.defaultTimerMin && <Tag>⏱ {h.defaultTimerMin}m</Tag>}
+                    {h.strict && <Tag>Strict</Tag>}
                   </div>
                   <div className="grid grid-cols-2 gap-3 mt-4">
                     <Stat label="Current" value={`${streakFor(db, h.id)}d`} />
@@ -292,6 +293,7 @@ type HabitFormData = {
   frequency: HabitFrequency;
   stackAfterId?: string;
   defaultTimerMin?: number;
+  strict?: boolean;
 };
 
 function HabitDialog({
@@ -315,6 +317,7 @@ function HabitDialog({
   const [stackAfterId, setStackAfterId] = useState(initial?.stackAfterId ?? "");
   const [timerEnabled, setTimerEnabled] = useState(Boolean(initial?.defaultTimerMin));
   const [timerMin, setTimerMin] = useState(initial?.defaultTimerMin ?? 25);
+  const [strict, setStrict] = useState(Boolean(initial?.strict));
 
   const stackCandidates = allHabits.filter((h) => h.id !== initial?.id);
 
@@ -409,6 +412,20 @@ function HabitDialog({
                 />
               ))}
             </div>
+          </Field>
+
+          <Field
+            label="Strict habit"
+            hint="You must mark every due day. Green means done, red means missed. Days you skip stay open so you can review them later."
+          >
+            <label className="inline-flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={strict}
+                onChange={(e) => setStrict(e.target.checked)}
+              />
+              <span>Require a daily done or missed mark</span>
+            </label>
           </Field>
 
           <Field label="Frequency">
@@ -524,6 +541,7 @@ function HabitDialog({
                 reminderTime: reminderEnabled ? reminderTime : undefined,
                 stackAfterId: stackAfterId || undefined,
                 defaultTimerMin: timerEnabled ? Math.max(1, Math.min(240, timerMin)) : undefined,
+                strict: strict || undefined,
               })
             }
             className="flex-1 px-4 py-2.5 rounded-full text-sm bg-primary text-primary-foreground font-medium disabled:opacity-50 hover:shadow-glow transition-all"
