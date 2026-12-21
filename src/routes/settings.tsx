@@ -112,7 +112,8 @@ function SettingsPage() {
                 onClick={async () => {
                   const outcome = await pwa.install();
                   if (outcome === "accepted") setInstallMessage("Grovv is installing…");
-                  else if (outcome === "dismissed") setInstallMessage("Install dismissed — you can try again anytime.");
+                  else if (outcome === "dismissed")
+                    setInstallMessage("Install dismissed — you can try again anytime.");
                   else setInstallMessage("Install isn't available in this browser right now.");
                 }}
                 className="rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"
@@ -131,8 +132,9 @@ function SettingsPage() {
               </ol>
             ) : (
               <p className="text-sm text-muted-foreground">
-                On desktop Chrome/Edge: open the browser menu → <strong className="text-foreground">Install Grovv</strong>
-                {" "}(or the install icon in the address bar). On Android Chrome: menu →{" "}
+                On desktop Chrome/Edge: open the browser menu →{" "}
+                <strong className="text-foreground">Install Grovv</strong> (or the install icon in
+                the address bar). On Android Chrome: menu →{" "}
                 <strong className="text-foreground">Install app</strong> / Add to Home screen.
               </p>
             )}
@@ -165,7 +167,7 @@ function SettingsPage() {
         {/* Reminders (moved here) */}
         <Card
           title="Reminders"
-          desc="Master switch and notification permission for habit reminders."
+          desc="Habit reminders and an evening catch-up for unmarked strict days. Installed apps can keep checking after you close Grovv."
         >
           <div className="w-full">
             <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -189,6 +191,8 @@ function SettingsPage() {
                 <button
                   type="button"
                   onClick={async () => {
+                    const { subscribeToPush } = await import("@/lib/reminder-schedule");
+                    await subscribeToPush();
                     const next = await requestNotificationPermission();
                     if (next === "unsupported") return;
                     setPermission(next);
@@ -215,6 +219,16 @@ function SettingsPage() {
                 </p>
               </label>
             </div>
+
+            <label className="mt-4 flex items-center justify-between gap-3 text-sm">
+              <span>Evening strict-habit reminder</span>
+              <input
+                type="time"
+                value={db.profile.eveningReminderTime || "20:00"}
+                onChange={(e) => updateProfile({ eveningReminderTime: e.target.value })}
+                className="rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm"
+              />
+            </label>
 
             <div className="mt-4">
               <div className="text-[0.65rem] uppercase tracking-[0.1em] text-muted-foreground mb-2">
@@ -397,6 +411,24 @@ function SettingsPage() {
           {importError && (
             <p className="w-full text-sm text-[color:var(--destructive)]">{importError}</p>
           )}
+        </Card>
+
+        <Card
+          title="Timer and analytics"
+          desc="These stay off the phone tab bar so it stays readable."
+        >
+          <Link
+            to="/timer"
+            className="rounded-full border border-border px-4 py-2 text-sm font-semibold"
+          >
+            Focus timer
+          </Link>
+          <Link
+            to="/analytics"
+            className="rounded-full border border-border px-4 py-2 text-sm font-semibold"
+          >
+            Analytics
+          </Link>
         </Card>
 
         <Card title="Stats">

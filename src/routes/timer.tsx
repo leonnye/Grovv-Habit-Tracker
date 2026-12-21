@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, PageHeader } from "@/components/app-shell";
 import {
   habitColor,
@@ -20,6 +20,60 @@ const PRESETS = [
   { label: "Deep work · 90m", sec: 90 * 60 },
 ];
 
+const TIMER_KEY = "grovv.timer.state.v1";
+
+type TimerState = {
+  startedAt: number;
+  endAt: number;
+  durationSec: number;
+  linkedHabitId?: string;
+  paused: boolean;
+  remainingAtPauseSec?: number;
+};
+
+function loadTimerState(): TimerState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(TIMER_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<TimerState>;
+    if (typeof value.endAt !== "number" || typeof value.durationSec !== "number") return null;
+    return {
+      startedAt: typeof value.startedAt === "number" ? value.startedAt : Date.now(),
+      endAt: value.endAt,
+      durationSec: value.durationSec,
+      linkedHabitId: typeof value.linkedHabitId === "string" ? value.linkedHabitId : undefined,
+      paused: Boolean(value.paused),
+      remainingAtPauseSec:
+        typeof value.remainingAtPauseSec === "number" ? value.remainingAtPauseSec : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveTimerState(state: TimerState | null) {
+  if (typeof window === "undefined") return;
+  if (!state) localStorage.removeItem(TIMER_KEY);
+  else localStorage.setItem(TIMER_KEY, JSON.stringify(state));
+}
+
+async function notifyComplete() {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (reg?.active) {
+    reg.active.postMessage({
+      type: "timer-complete",
+      title: "Focus session complete",
+      body: "Take a short break and come back stronger.",
+    });
+    return;
+  }
+  new Notification("Focus session complete", {
+    body: "Take a short break and come back stronger.",
+  });
+}
+
 function TimerPage() {
   const db = useDb();
   const mounted = useMounted();
@@ -27,9 +81,47 @@ function TimerPage() {
   const [duration, setDuration] = useState(25 * 60);
   const [remaining, setRemaining] = useState(25 * 60);
   const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [linkedHabitId, setLinkedHabitId] = useState<string>("");
+  const endAtRef = useRef<number | null>(null);
+  const completedRef = useRef(false);
 
-  // On mount, read sessionStorage hint (set from command palette)
+  const finish = useCallback(
+    (state: TimerState) => {
+      if (completedRef.current) return;
+      completedRef.current = true;
+      saveTimerState(null);
+      endAtRef.current = null;
+      setRunning(false);
+      setPaused(false);
+      setRemaining(0);
+      void notifyComplete();
+      if (state.linkedHabitId && !isCheckedToday(db, state.linkedHabitId)) {
+        const linked = db.habits.find((h) => h.id === state.linkedHabitId);
+        if (linked?.strict) markStrictDay(state.linkedHabitId, new Date(), "done");
+        else toggleCheckin(state.linkedHabitId);
+        playCheckinFx(window.innerWidth / 2, window.innerHeight / 2, {
+          size: 800,
+          confetti: 28,
+        });
+      }
+    },
+    [db],
+  );
+
+  const syncFromClock = useCallback(() => {
+    const state = loadTimerState();
+    if (!state || state.paused) return;
+    const left = Math.max(0, Math.round((state.endAt - Date.now()) / 1000));
+    if (left <= 0) finish(state);
+    else {
+      endAtRef.current = state.endAt;
+      setRemaining(left);
+      setRunning(true);
+      setPaused(false);
+    }
+  }, [finish]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const hint = sessionStorage.getItem("grovv.timer.preset");
@@ -41,9 +133,19 @@ function TimerPage() {
       }
       sessionStorage.removeItem("grovv.timer.preset");
     }
-  }, []);
+    const persisted = loadTimerState();
+    if (!persisted) return;
+    setDuration(persisted.durationSec);
+    setLinkedHabitId(persisted.linkedHabitId ?? "");
+    if (persisted.paused) {
+      setRunning(true);
+      setPaused(true);
+      setRemaining(persisted.remainingAtPauseSec ?? persisted.durationSec);
+      return;
+    }
+    syncFromClock();
+  }, [syncFromClock]);
 
-  // When linked habit changes and has a default timer, apply it (only if not running)
   useEffect(() => {
     if (running) return;
     if (!linkedHabitId) return;
@@ -55,38 +157,57 @@ function TimerPage() {
   }, [linkedHabitId, db.habits, running]);
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setRemaining((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          if ("Notification" in window && Notification.permission === "granted") {
-            new Notification("Focus session complete", {
-              body: "Take a short break and come back stronger.",
-            });
-          }
-          // auto check-in if linked & not already done
-          if (linkedHabitId) {
-            const alreadyDone = isCheckedToday(db, linkedHabitId);
-            if (!alreadyDone) {
-              const linked = db.habits.find((h) => h.id === linkedHabitId);
-              if (linked?.strict) markStrictDay(linkedHabitId, new Date(), "done");
-              else toggleCheckin(linkedHabitId);
-              if (typeof window !== "undefined") {
-                playCheckinFx(window.innerWidth / 2, window.innerHeight / 2, {
-                  size: 800,
-                  confetti: 28,
-                });
-              }
-            }
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (!running || paused) return;
+    const id = window.setInterval(() => syncFromClock(), 250);
     return () => window.clearInterval(id);
-  }, [running, linkedHabitId, db]);
+  }, [running, paused, syncFromClock]);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "visible") syncFromClock();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [syncFromClock]);
+
+  const start = () => {
+    completedRef.current = false;
+    const sec = Math.max(1, remaining || duration);
+    const now = Date.now();
+    const endAt = now + sec * 1000;
+    endAtRef.current = endAt;
+    setRunning(true);
+    setPaused(false);
+    saveTimerState({
+      startedAt: now,
+      endAt,
+      durationSec: duration,
+      linkedHabitId: linkedHabitId || undefined,
+      paused: false,
+    });
+  };
+
+  const pause = () => {
+    setPaused(true);
+    endAtRef.current = null;
+    saveTimerState({
+      startedAt: Date.now(),
+      endAt: Date.now(),
+      durationSec: duration,
+      linkedHabitId: linkedHabitId || undefined,
+      paused: true,
+      remainingAtPauseSec: remaining,
+    });
+  };
+
+  const reset = () => {
+    completedRef.current = true;
+    endAtRef.current = null;
+    setRunning(false);
+    setPaused(false);
+    setRemaining(duration);
+    saveTimerState(null);
+  };
 
   const mmss = useMemo(() => {
     const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
@@ -108,7 +229,7 @@ function TimerPage() {
             Built-in <span className="text-gradient">timer</span>
           </>
         }
-        subtitle="Pomodoro, deep work, or quick sessions — link to a habit to log automatically."
+        subtitle="The timer keeps its end time, so locking the phone or leaving the app does not lose the session."
       />
 
       <div className="max-w-2xl space-y-4">
@@ -136,6 +257,9 @@ function TimerPage() {
           >
             {mmss}
           </p>
+          <p className="mt-3 text-[0.7rem] uppercase tracking-[0.12em] text-muted-foreground">
+            {running ? (paused ? "Paused" : "Running") : "Ready"}
+          </p>
           <div className="mt-5 h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
             <div
               className="h-full bg-primary transition-all"
@@ -146,19 +270,36 @@ function TimerPage() {
             />
           </div>
           <div className="mt-6 flex justify-center gap-2 flex-wrap">
+            {!running && (
+              <button
+                type="button"
+                onClick={start}
+                className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground hover:shadow-glow transition-all"
+              >
+                Start
+              </button>
+            )}
+            {running && !paused && (
+              <button
+                type="button"
+                onClick={pause}
+                className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground"
+              >
+                Pause
+              </button>
+            )}
+            {running && paused && (
+              <button
+                type="button"
+                onClick={start}
+                className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground"
+              >
+                Resume
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setRunning((v) => !v)}
-              className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground hover:shadow-glow transition-all"
-            >
-              {running ? "Pause" : "Start"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setRunning(false);
-                setRemaining(duration);
-              }}
+              onClick={reset}
               className="rounded-full border border-border px-6 py-3 text-sm font-semibold"
             >
               Reset
@@ -173,10 +314,10 @@ function TimerPage() {
               <button
                 key={preset.label}
                 type="button"
+                disabled={running}
                 onClick={() => {
                   setDuration(preset.sec);
                   setRemaining(preset.sec);
-                  setRunning(false);
                 }}
                 className={
                   "rounded-full border px-4 py-2 text-sm transition-colors " +
@@ -195,11 +336,11 @@ function TimerPage() {
           <section className="rounded-2xl border border-border bg-[var(--surface)] p-5">
             <h3 className="font-display text-lg">Link to a habit</h3>
             <p className="text-sm text-muted-foreground">
-              When the session finishes, this habit will be marked done for today. Habits with their
-              own timer preset will auto-set the duration.
+              When the session finishes, this habit will be marked done for today.
             </p>
             <select
               value={linkedHabitId}
+              disabled={running}
               onChange={(e) => setLinkedHabitId(e.target.value)}
               className="mt-3 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm w-full sm:w-auto"
             >

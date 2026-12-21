@@ -14,6 +14,7 @@ import {
 } from "@/lib/habits";
 import { deleteVoiceBlob } from "@/lib/voice";
 import { VoiceNoteRow, VoiceNotes } from "@/components/voice-notes";
+import { DayPhotos } from "@/components/day-photos";
 
 export const Route = createFileRoute("/wellness")({ component: WellnessPage });
 
@@ -270,6 +271,7 @@ function JournalTab() {
   const todaysEntry = db.journal[todayKey];
   const [text, setText] = useState(todaysEntry?.text ?? "");
   const [tagsRaw, setTagsRaw] = useState(todaysEntry?.tags.join(", ") ?? "");
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     setText(todaysEntry?.text ?? "");
@@ -286,6 +288,12 @@ function JournalTab() {
 
   const past = Object.values(db.journal)
     .filter((j) => j.date !== todayKey)
+    .filter((j) => {
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
+      const hay = `${j.text} ${j.tags.join(" ")} ${j.voices.map((v) => v.transcript ?? "").join(" ")}`;
+      return hay.toLowerCase().includes(q);
+    })
     .sort((a, b) => (a.date > b.date ? -1 : 1));
 
   return (
@@ -312,6 +320,7 @@ function JournalTab() {
           className="w-full bg-[var(--surface-2)] border border-border rounded-xl px-4 py-3 text-sm leading-relaxed focus:outline-none focus:border-primary/60 resize-y"
         />
         <VoiceNotes date={today} voices={todaysEntry?.voices ?? []} />
+        <DayPhotos date={todayKey} label="journal day" />
         <div className="mt-3 grid sm:grid-cols-[1fr_auto] gap-2 items-center">
           <input
             value={tagsRaw}
@@ -335,6 +344,12 @@ function JournalTab() {
 
       <section className="rounded-2xl border border-border bg-[var(--surface)] p-5 sm:p-6">
         <h3 className="font-display text-base font-semibold mb-3">Past entries</h3>
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search journal text and voice transcripts"
+          className="mb-3 w-full rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm"
+        />
         {past.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Your journal is private. Once you start writing, past entries appear here.
@@ -386,7 +401,11 @@ function PastEntry({ entry }: { entry: JournalEntry }) {
           {entry.voices.length > 0 && (
             <ul className="mt-3 space-y-2">
               {entry.voices.map((voice) => (
-                <VoiceNoteRow key={voice.id} voice={voice} />
+                <VoiceNoteRow
+                  key={voice.id}
+                  voice={voice}
+                  date={new Date(entry.date + "T12:00:00")}
+                />
               ))}
             </ul>
           )}

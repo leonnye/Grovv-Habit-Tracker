@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { DayPhotos } from "@/components/day-photos";
 import {
   addDays,
   clearStrictDay,
@@ -110,6 +111,12 @@ function StrictHabitRow({ db, habit, today }: { db: HabitDb; habit: Habit; today
         </div>
         {status !== "off" && <StrictMarks habitId={habit.id} date={ymd(today)} status={status} />}
       </div>
+      {status === "missed" && db.checkinMeta[habit.id]?.[ymd(today)]?.missReason && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Missed because: {db.checkinMeta[habit.id]?.[ymd(today)]?.missReason}
+        </p>
+      )}
+      <DayPhotos date={ymd(today)} habitId={habit.id} label="habit" />
       <div className="mt-3 flex gap-1">
         {days.map((d) => {
           const s = strictDayStatus(db, habit, d);
@@ -145,42 +152,70 @@ function StrictMarks({
   status?: "done" | "missed" | "open" | "off";
 }) {
   const when = new Date(date + "T12:00:00");
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState("");
   return (
-    <div className="flex items-center gap-1.5 shrink-0">
-      <button
-        type="button"
-        aria-label="Mark done"
-        aria-pressed={status === "done"}
-        onClick={() =>
-          status === "done" ? clearStrictDay(habitId, when) : markStrictDay(habitId, when, "done")
-        }
-        className={
-          "size-9 rounded-full grid place-items-center text-sm font-bold " +
-          (status === "done"
-            ? "bg-[color:var(--success)] text-white"
-            : "border border-[color:var(--success)]/40 text-[color:var(--success)]")
-        }
-      >
-        ✓
-      </button>
-      <button
-        type="button"
-        aria-label="Mark missed"
-        aria-pressed={status === "missed"}
-        onClick={() =>
-          status === "missed"
-            ? clearStrictDay(habitId, when)
-            : markStrictDay(habitId, when, "missed")
-        }
-        className={
-          "size-9 rounded-full grid place-items-center text-sm font-bold " +
-          (status === "missed"
-            ? "bg-[color:var(--destructive)] text-white"
-            : "border border-[color:var(--destructive)]/40 text-[color:var(--destructive)]")
-        }
-      >
-        ✕
-      </button>
+    <div className="flex flex-col items-end gap-2">
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          aria-label="Mark done"
+          aria-pressed={status === "done"}
+          onClick={() =>
+            status === "done" ? clearStrictDay(habitId, when) : markStrictDay(habitId, when, "done")
+          }
+          className={
+            "size-9 rounded-full grid place-items-center text-sm font-bold " +
+            (status === "done"
+              ? "bg-[color:var(--success)] text-white"
+              : "border border-[color:var(--success)]/40 text-[color:var(--success)]")
+          }
+        >
+          ✓
+        </button>
+        <button
+          type="button"
+          aria-label="Mark missed"
+          aria-pressed={status === "missed"}
+          onClick={() => {
+            if (status === "missed") clearStrictDay(habitId, when);
+            else setAsking(true);
+          }}
+          className={
+            "size-9 rounded-full grid place-items-center text-sm font-bold " +
+            (status === "missed"
+              ? "bg-[color:var(--destructive)] text-white"
+              : "border border-[color:var(--destructive)]/40 text-[color:var(--destructive)]")
+          }
+        >
+          ✕
+        </button>
+      </div>
+      {asking && (
+        <form
+          className="flex w-full max-w-xs gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            markStrictDay(habitId, when, "missed", reason);
+            setAsking(false);
+            setReason("");
+          }}
+        >
+          <input
+            autoFocus
+            value={reason}
+            onChange={(e) => setReason(e.target.value.slice(0, 140))}
+            placeholder="Why was it missed?"
+            className="min-w-0 flex-1 rounded-lg border border-border bg-[var(--surface)] px-2 py-1 text-xs"
+          />
+          <button
+            type="submit"
+            className="rounded-full bg-[color:var(--destructive)] px-2 py-1 text-xs text-white"
+          >
+            Save
+          </button>
+        </form>
+      )}
     </div>
   );
 }

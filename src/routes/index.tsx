@@ -143,6 +143,27 @@ function TodayPage() {
       <StrictCatchUp db={db} />
       <StrictHabitsSection db={db} today={today} />
 
+      <div className="mb-6 grid grid-cols-2 gap-3">
+        <Link
+          to="/timer"
+          className="rounded-2xl border border-border bg-[var(--surface)] px-4 py-3 text-sm font-semibold"
+        >
+          Focus timer
+          <span className="mt-1 block text-xs font-normal text-muted-foreground">
+            Start a session
+          </span>
+        </Link>
+        <Link
+          to="/analytics"
+          className="rounded-2xl border border-border bg-[var(--surface)] px-4 py-3 text-sm font-semibold"
+        >
+          Analytics
+          <span className="mt-1 block text-xs font-normal text-muted-foreground">
+            See your consistency
+          </span>
+        </Link>
+      </div>
+
       {isSunday && db.habits.length > 0 && (
         <section className="mb-6 rounded-2xl border border-primary/30 bg-gradient-to-br from-[color:var(--primary)]/8 to-[color:var(--info)]/8 p-5 sm:p-6 grovv-fade-up">
           <div className="flex items-start gap-4 flex-wrap">
@@ -302,6 +323,14 @@ function TodayPage() {
           {/* Weekly chart */}
           <div className="rounded-2xl border border-border bg-[var(--surface)] p-5">
             <h3 className="font-display text-sm font-semibold mb-4">This week</h3>
+            <div className="mb-3 flex justify-end">
+              <Link
+                to="/analytics"
+                className="text-[0.65rem] uppercase tracking-[0.1em] text-primary font-semibold"
+              >
+                Open analytics
+              </Link>
+            </div>
             <div className="flex items-end gap-2 h-28">
               {week.map((d, i) => (
                 <div key={i} className="flex-1 flex flex-col items-center gap-1.5">

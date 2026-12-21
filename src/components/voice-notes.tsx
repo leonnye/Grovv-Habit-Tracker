@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { addJournalVoice, removeJournalVoice, type VoiceNote } from "@/lib/habits";
 import {
+  addJournalVoice,
+  appendJournalText,
+  removeJournalVoice,
+  type VoiceNote,
+} from "@/lib/habits";
+import { canTranscribe, startLiveTranscription } from "@/lib/transcribe";
+import {
+  deleteRemoteVoice,
   deleteVoiceBlob,
   formatVoiceDuration,
   getVoiceObjectUrl,
   pickRecorderMime,
   putVoiceBlob,
+  uploadVoiceBlob,
 } from "@/lib/voice";
 
 const MAX_MS = 3 * 60 * 1000;
@@ -19,6 +27,8 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
   const startedAtRef = useRef(0);
   const timerRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const stopTranscriptRef = useRef<(() => void) | null>(null);
+  const transcriptRef = useRef("");
 
   const stopTracks = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -55,6 +65,12 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
       };
       recorderRef.current = recorder;
       startedAtRef.current = Date.now();
+      transcriptRef.current = "";
+      stopTranscriptRef.current = canTranscribe()
+        ? startLiveTranscription((text) => {
+            transcriptRef.current = text;
+          })
+        : null;
       setElapsed(0);
       setRecording(true);
       recorder.start();
@@ -74,6 +90,8 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    stopTranscriptRef.current?.();
+    stopTranscriptRef.current = null;
     const recorder = recorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     setRecording(false);
@@ -91,19 +109,23 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
     const id = crypto.randomUUID();
     try {
       await putVoiceBlob(id, blob);
+      const storagePath = (await uploadVoiceBlob(id, blob)) ?? undefined;
       addJournalVoice(date, {
         id,
         durationMs,
         createdAt: new Date().toISOString(),
+        transcript: transcriptRef.current || undefined,
+        storagePath,
       });
     } catch {
       setError("Could not save the voice note on this device.");
     }
   };
 
-  const onDelete = async (id: string) => {
-    removeJournalVoice(date, id);
-    await deleteVoiceBlob(id);
+  const onDelete = async (voice: VoiceNote) => {
+    removeJournalVoice(date, voice.id);
+    await deleteVoiceBlob(voice.id);
+    if (voice.storagePath) await deleteRemoteVoice(voice.storagePath);
   };
 
   return (
@@ -114,7 +136,7 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
             Voice notes
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Record up to 3 minutes. Notes stay on this device.
+            Record up to 3 minutes. Signed-in notes sync with your account.
           </p>
         </div>
         {recording ? (
@@ -140,7 +162,12 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
       {voices.length > 0 && (
         <ul className="mt-3 space-y-2">
           {voices.map((voice) => (
-            <VoiceNoteRow key={voice.id} voice={voice} onDelete={() => void onDelete(voice.id)} />
+            <VoiceNoteRow
+              key={voice.id}
+              voice={voice}
+              date={date}
+              onDelete={() => void onDelete(voice)}
+            />
           ))}
         </ul>
       )}
@@ -148,7 +175,15 @@ export function VoiceNotes({ date, voices }: { date: Date; voices: VoiceNote[] }
   );
 }
 
-export function VoiceNoteRow({ voice, onDelete }: { voice: VoiceNote; onDelete?: () => void }) {
+export function VoiceNoteRow({
+  voice,
+  date,
+  onDelete,
+}: {
+  voice: VoiceNote;
+  date?: Date;
+  onDelete?: () => void;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -157,7 +192,7 @@ export function VoiceNoteRow({ voice, onDelete }: { voice: VoiceNote; onDelete?:
     let active = true;
     let current: string | null = null;
     void (async () => {
-      const next = await getVoiceObjectUrl(voice.id);
+      const next = await getVoiceObjectUrl(voice.id, voice.storagePath);
       if (!active) {
         if (next) URL.revokeObjectURL(next);
         return;
@@ -167,10 +202,11 @@ export function VoiceNoteRow({ voice, onDelete }: { voice: VoiceNote; onDelete?:
     })();
     return () => {
       active = false;
-      audioRef.current?.pause();
+      const audio = audioRef.current;
+      audio?.pause();
       if (current) URL.revokeObjectURL(current);
     };
-  }, [voice.id]);
+  }, [voice.id, voice.storagePath]);
 
   const toggle = () => {
     const audio = audioRef.current;
@@ -200,9 +236,21 @@ export function VoiceNoteRow({ voice, onDelete }: { voice: VoiceNote; onDelete?:
         <div className="text-[0.65rem] text-muted-foreground">
           {formatVoiceDuration(voice.durationMs)}
         </div>
+        {voice.transcript && (
+          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{voice.transcript}</p>
+        )}
       </div>
       {url && (
         <audio ref={audioRef} src={url} onEnded={() => setPlaying(false)} className="hidden" />
+      )}
+      {voice.transcript && date && (
+        <button
+          type="button"
+          onClick={() => appendJournalText(date, voice.transcript ?? "")}
+          className="text-[0.7rem] text-primary hover:underline"
+        >
+          Add to journal
+        </button>
       )}
       {onDelete && (
         <button

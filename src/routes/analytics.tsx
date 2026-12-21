@@ -11,6 +11,9 @@ import {
   completionRate,
   weeklyCompletion,
   yearGrid,
+  strictDayStatus,
+  addDays,
+  ymd,
 } from "@/lib/habits";
 
 export const Route = createFileRoute("/analytics")({ component: AnalyticsPage });
@@ -132,6 +135,9 @@ function AnalyticsPage() {
       <div className="grid lg:grid-cols-2 gap-4">
         {db.habits.map((h) => {
           const cells = gridLevels(db, h.id, 14);
+          const strictDays = h.strict
+            ? Array.from({ length: 14 * 7 }, (_, i) => addDays(new Date(), -(14 * 7 - 1 - i)))
+            : [];
           return (
             <div key={h.id} className="rounded-2xl border border-border bg-[var(--surface)] p-5">
               <div className="flex items-center justify-between mb-4">
@@ -152,17 +158,50 @@ function AnalyticsPage() {
                   </div>
                 </div>
               </div>
-              <div className="grid grid-cols-[repeat(14,minmax(0,1fr))] gap-[3px]">
-                {cells.map((lvl, i) => (
-                  <div
-                    key={i}
-                    className="aspect-square rounded-[3px]"
-                    style={{
-                      background: lvl > 0 ? habitColor(h.color) : "var(--surface-2)",
-                    }}
-                  />
-                ))}
-              </div>
+              {h.strict ? (
+                <div>
+                  <div className="mb-2 flex gap-3 text-[0.65rem] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="size-2 rounded-sm bg-[color:var(--success)]" /> Done
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="size-2 rounded-sm bg-[color:var(--destructive)]" /> Missed
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[repeat(14,minmax(0,1fr))] gap-[3px]">
+                    {strictDays.map((day) => {
+                      const status = strictDayStatus(db, h, day);
+                      return (
+                        <div
+                          key={ymd(day)}
+                          title={`${ymd(day)} · ${status}`}
+                          className="aspect-square rounded-[3px]"
+                          style={{
+                            background:
+                              status === "done"
+                                ? "var(--success)"
+                                : status === "missed"
+                                  ? "var(--destructive)"
+                                  : "var(--surface-2)",
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-[repeat(14,minmax(0,1fr))] gap-[3px]">
+                  {cells.map((lvl, i) => (
+                    <div
+                      key={i}
+                      className="aspect-square rounded-[3px]"
+                      style={{
+                        background: lvl > 0 ? habitColor(h.color) : "var(--surface-2)",
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}

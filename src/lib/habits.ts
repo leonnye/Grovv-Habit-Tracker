@@ -20,6 +20,8 @@ export type VoiceNote = {
   id: string;
   durationMs: number;
   createdAt: string; // ISO
+  transcript?: string;
+  storagePath?: string; // Supabase path once the recording has been uploaded
 };
 
 export type WellnessLog = {
@@ -41,6 +43,7 @@ export type JournalEntry = {
 export type CheckinMeta = {
   note?: string;
   loggedAt?: string; // ISO timestamp the checkin was made — used for adaptive reminders
+  missReason?: string; // one-line reason a strict habit was marked missed
 };
 
 export type ThemePreference = "light" | "dark" | "system";
@@ -58,6 +61,7 @@ export type UserProfile = {
   freezeBalance: number; // freezes left this month (capped at 2)
   adaptiveReminders: boolean;
   theme: ThemePreference;
+  eveningReminderTime: string; // "HH:MM" for the strict-habit catch-up reminder
 };
 
 export type HabitDb = {
@@ -120,6 +124,7 @@ export function defaultProfile(): UserProfile {
     freezeBalance: FREEZES_PER_MONTH,
     adaptiveReminders: false,
     theme: "system",
+    eveningReminderTime: "20:00",
   };
 }
 
@@ -186,6 +191,9 @@ function sanitizeProfile(input: unknown): UserProfile {
     theme: validThemes.includes(input.theme as ThemePreference)
       ? (input.theme as ThemePreference)
       : "system",
+    eveningReminderTime: isReminderTime(input.eveningReminderTime)
+      ? input.eveningReminderTime
+      : "20:00",
   };
 }
 
@@ -231,6 +239,14 @@ function sanitizeVoices(input: unknown): VoiceNote[] {
         typeof item.createdAt === "string" && item.createdAt
           ? item.createdAt
           : new Date().toISOString(),
+      transcript:
+        typeof item.transcript === "string" && item.transcript.trim()
+          ? item.transcript.trim().slice(0, 2000)
+          : undefined,
+      storagePath:
+        typeof item.storagePath === "string" && item.storagePath
+          ? item.storagePath.slice(0, 240)
+          : undefined,
     });
     if (out.length >= 20) break;
   }
@@ -245,6 +261,10 @@ function sanitizeCheckinMeta(input: unknown): CheckinMeta {
         ? input.note.trim().slice(0, 500)
         : undefined,
     loggedAt: typeof input.loggedAt === "string" && input.loggedAt ? input.loggedAt : undefined,
+    missReason:
+      typeof input.missReason === "string" && input.missReason.trim()
+        ? input.missReason.trim().slice(0, 140)
+        : undefined,
   };
 }
 
@@ -294,7 +314,7 @@ function sanitizeDb(input: unknown): HabitDb {
     for (const [date, value] of Object.entries(inner as Record<string, unknown>)) {
       if (!isDateKey(date)) continue;
       const m = sanitizeCheckinMeta(value);
-      if (m.note || m.loggedAt) meta[date] = m;
+      if (m.note || m.loggedAt || m.missReason) meta[date] = m;
     }
     checkinMeta[habit.id] = meta;
   }
@@ -585,7 +605,12 @@ export function toggleCheckin(habitId: string, date = new Date()) {
 }
 
 /** Mark a strict habit done (green) or missed (red) for a given day. */
-export function markStrictDay(habitId: string, date: Date, result: "done" | "missed") {
+export function markStrictDay(
+  habitId: string,
+  date: Date,
+  result: "done" | "missed",
+  missReason?: string,
+) {
   const db = loadMemory();
   const key = ymd(date);
   const checkins = { ...db.checkins };
@@ -599,7 +624,9 @@ export function markStrictDay(habitId: string, date: Date, result: "done" | "mis
     habitMeta[key] = { ...(habitMeta[key] ?? {}), loggedAt: new Date().toISOString() };
   } else {
     missList.push(key);
-    delete habitMeta[key];
+    const reason = missReason?.trim().slice(0, 140);
+    habitMeta[key] = reason ? { missReason: reason } : {};
+    if (!reason) delete habitMeta[key];
   }
 
   checkins[habitId] = Array.from(new Set(doneList)).sort();
@@ -700,6 +727,33 @@ export function addJournalVoice(date: Date, voice: VoiceNote) {
     },
   };
   commit({ ...db, journal });
+}
+
+export function updateJournalVoice(date: Date, voiceId: string, patch: Partial<VoiceNote>) {
+  const db = loadMemory();
+  const key = ymd(date);
+  const existing = db.journal[key];
+  if (!existing) return;
+  const voices = existing.voices.map((voice) =>
+    voice.id === voiceId ? { ...voice, ...patch, id: voice.id } : voice,
+  );
+  commit({
+    ...db,
+    journal: {
+      ...db.journal,
+      [key]: { ...existing, voices, updatedAt: new Date().toISOString() },
+    },
+  });
+}
+
+export function appendJournalText(date: Date, addition: string) {
+  const db = loadMemory();
+  const key = ymd(date);
+  const existing = db.journal[key];
+  const extra = addition.trim();
+  if (!extra) return;
+  const text = existing?.text?.trim() ? `${existing.text.trim()}\n\n${extra}` : extra;
+  setJournalEntry(date, text.slice(0, 5000), existing?.tags ?? []);
 }
 
 export function removeJournalVoice(date: Date, voiceId: string) {
@@ -1060,6 +1114,20 @@ export function weeklyReview(db: HabitDb, today = new Date()): WeeklyReview {
     suggestedTweak = `You're crushing "${bestHabit.habit.name}". Try stacking a tiny habit right after it.`;
   } else if (totalPct < 50) {
     suggestedTweak = "Drop down to 1–2 anchor habits this week to rebuild momentum.";
+  }
+
+  const missNotes: string[] = [];
+  for (const habit of db.habits) {
+    if (!habit.strict) continue;
+    for (let i = 0; i < 7; i++) {
+      const key = ymd(addDays(today, -i));
+      if (!db.failures[habit.id]?.includes(key)) continue;
+      const reason = db.checkinMeta[habit.id]?.[key]?.missReason;
+      if (reason) missNotes.push(`${habit.name}: ${reason}`);
+    }
+  }
+  if (missNotes.length > 0) {
+    suggestedTweak = `${suggestedTweak} Missed strict days this week — ${missNotes.slice(0, 3).join("; ")}.`;
   }
 
   return { bestHabit, worstDay, suggestedTweak, totalCheckins, pct: totalPct };

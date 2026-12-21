@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { adaptiveReminderTimeFor, ymd, type HabitDb } from "@/lib/habits";
+import { adaptiveReminderTimeFor, pendingStrictReviews, ymd, type HabitDb } from "@/lib/habits";
+import { publishReminderSchedule } from "@/lib/reminder-schedule";
 
 const QUOTES = [
   "Small steps still move you forward.",
@@ -25,8 +26,27 @@ export async function requestNotificationPermission() {
   return Notification.requestPermission();
 }
 
+async function showReminder(title: string, body: string, tag: string, url = "/") {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (reg?.showNotification) {
+    await reg.showNotification(title, {
+      body,
+      tag,
+      icon: "/icon-192.png",
+      data: { url },
+    });
+    return;
+  }
+  new Notification(title, { body, tag });
+}
+
 export function useReminderEngine(db: HabitDb) {
   const lastSentRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    void publishReminderSchedule(db);
+  }, [db]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -50,16 +70,40 @@ export function useReminderEngine(db: HabitDb) {
         const dedupe = `${todayKey}:${habit.id}:${current}`;
         if (lastSentRef.current.has(dedupe)) continue;
 
-        new Notification(`Time for ${habit.name}`, {
-          body: habit.identity ? `${habit.identity}. ${quote()}` : quote(),
-          tag: dedupe,
-        });
+        void showReminder(
+          `Time for ${habit.name}`,
+          habit.identity ? `${habit.identity}. ${quote()}` : quote(),
+          dedupe,
+        );
         lastSentRef.current.add(dedupe);
+      }
+
+      const evening = db.profile.eveningReminderTime || "20:00";
+      if (current === evening) {
+        const unmarked = pendingStrictReviews(db, now).length;
+        const dedupe = `${todayKey}:strict-evening`;
+        if (unmarked > 0 && !lastSentRef.current.has(dedupe)) {
+          void showReminder(
+            unmarked === 1
+              ? "1 strict day still unmarked"
+              : `${unmarked} strict days still unmarked`,
+            "Open Grovv and mark each missed day done or missed.",
+            dedupe,
+          );
+          lastSentRef.current.add(dedupe);
+        }
       }
     };
 
     tick();
     const id = window.setInterval(tick, 30_000);
-    return () => window.clearInterval(id);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [db]);
 }

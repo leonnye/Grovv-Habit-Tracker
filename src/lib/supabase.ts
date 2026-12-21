@@ -58,3 +58,4 @@ export function getSupabase(): SupabaseClient | null {
 }
 
 export const PHOTOS_BUCKET = "photos";
+export const VOICES_BUCKET = "voices";

@@ -66,10 +66,61 @@ export async function clearVoiceBlobs(): Promise<void> {
   }
 }
 
-export async function getVoiceObjectUrl(id: string): Promise<string | null> {
-  const blob = await getVoiceBlob(id);
+export async function getVoiceObjectUrl(id: string, storagePath?: string): Promise<string | null> {
+  let blob = await getVoiceBlob(id);
+  if (!blob && storagePath) {
+    blob = await downloadVoiceBlob(storagePath);
+    if (blob) await putVoiceBlob(id, blob);
+  }
   if (!blob) return null;
   return URL.createObjectURL(blob);
+}
+
+async function downloadVoiceBlob(storagePath: string): Promise<Blob | null> {
+  try {
+    const { getSupabase, initSupabase, VOICES_BUCKET } = await import("@/lib/supabase");
+    const sb = (await initSupabase()) ?? getSupabase();
+    if (!sb) return null;
+    const signed = await sb.storage.from(VOICES_BUCKET).createSignedUrl(storagePath, 60 * 10);
+    if (signed.error || !signed.data?.signedUrl) return null;
+    const res = await fetch(signed.data.signedUrl);
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadVoiceBlob(id: string, blob: Blob): Promise<string | null> {
+  try {
+    const { getSupabase, initSupabase, VOICES_BUCKET } = await import("@/lib/supabase");
+    const sb = (await initSupabase()) ?? getSupabase();
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    const user = data.session?.user;
+    if (!user) return null;
+    const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
+    const path = `${user.id}/${id}.${ext}`;
+    const upload = await sb.storage.from(VOICES_BUCKET).upload(path, blob, {
+      contentType: blob.type || "audio/webm",
+      upsert: true,
+    });
+    if (upload.error) return null;
+    return path;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteRemoteVoice(storagePath: string): Promise<void> {
+  try {
+    const { getSupabase, initSupabase, VOICES_BUCKET } = await import("@/lib/supabase");
+    const sb = (await initSupabase()) ?? getSupabase();
+    if (!sb) return;
+    await sb.storage.from(VOICES_BUCKET).remove([storagePath]);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function pickRecorderMime(): string {
