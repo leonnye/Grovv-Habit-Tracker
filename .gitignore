@@ -22,6 +22,9 @@ dist-ssr
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
+# A stale Bun lockfile makes Workers Builds run bun instead of npm.
+bun.lock
+bun.lockb
 
 # Editor directories and files
 .vscode/*
