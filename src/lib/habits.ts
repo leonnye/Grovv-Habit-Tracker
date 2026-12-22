@@ -948,18 +948,24 @@ function isDateProtected(db: HabitDb, habitId: string, dateKey: string): boolean
 }
 
 export function streakFor(db: HabitDb, habitId: string, today = new Date()): number {
-  const set = new Set(db.checkins[habitId] ?? []);
+  const dates = db.checkins[habitId] ?? [];
+  const set = new Set(dates);
   const habit = db.habits.find((h) => h.id === habitId);
   let streak = 0;
   let cursor = new Date(today);
 
   // A missed strict day ends the streak immediately.
   if (habit?.strict && isFailedOn(db, habitId, today)) return 0;
+  if (set.size === 0) return 0;
+
+  // Vacation and freezes protect every earlier day, so the walk has to stop
+  // at the oldest check-in. Otherwise the loop never ends and the app freezes.
+  const earliest = dates.reduce((min, key) => (key < min ? key : min));
 
   // Skip today if not yet checked
   if (!set.has(ymd(cursor))) cursor = addDays(cursor, -1);
 
-  while (true) {
+  while (ymd(cursor) >= earliest) {
     const key = ymd(cursor);
     if (set.has(key)) {
       streak++;

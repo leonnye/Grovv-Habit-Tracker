@@ -46,6 +46,22 @@ describe("habit selectors", () => {
     expect(streakFor(baseDb, "h1", today)).toBe(3);
   });
 
+  it("keeps streak calculation finite while vacation mode is on", () => {
+    const today = new Date("2026-05-10T12:00:00.000Z");
+    const db: HabitDb = {
+      ...baseDb,
+      profile: {
+        ...baseDb.profile,
+        vacationActive: true,
+        vacationStartedAt: "2026-05-04T00:00:00.000Z",
+      },
+    };
+    const started = Date.now();
+    expect(streakFor(db, "h1", today)).toBe(3);
+    expect(streakFor(db, "h2", today)).toBe(1);
+    expect(Date.now() - started).toBeLessThan(250);
+  });
+
   it("computes completion rate over a date window", () => {
     const today = new Date("2026-05-01T12:00:00.000Z");
     expect(completionRate(baseDb, 2, today)).toBe(75);
